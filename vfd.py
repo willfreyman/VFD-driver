@@ -72,19 +72,21 @@ class VFD:
     def sendCommand(self, command, argument=None):
         self.cs.value(0)
         sleep_us(CS_DELAY_US)
-        self.sendByte(command)
-        
-        # allow for non argument commands, single byte and multi byte commands.
-        # all in one cs pulse
-        if argument is not None: 
-            if isinstance(argument, int):
-                self.sendByte(argument)
-            else:
-                for byte in argument:
-                    self.sendByte(byte)
-                    
-        sleep_us(CS_DELAY_US)
-        self.cs.value(1)
+        try:
+            self.sendByte(command)
+
+            # allow for non argument commands, single byte and multi byte commands.
+            # all in one cs pulse
+            if argument is not None:
+                if isinstance(argument, int):
+                    self.sendByte(argument)
+                else:
+                    for byte in argument:
+                        self.sendByte(byte)
+        finally:
+            # always release cs, even if a bad byte throws, otherwise the display gets stuck
+            sleep_us(CS_DELAY_US)
+            self.cs.value(1)
             
             
     def text(self, text):

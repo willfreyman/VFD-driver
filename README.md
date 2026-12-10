@@ -4,6 +4,16 @@
 
 micropython driver for those 6 digit 5x7 dot matrix vfd modules. bit bangs the serial so any 3 gpio pins work.
 
+## supported modules
+
+| manufacturer | model | digits |
+|--------------|-------|--------|
+| Futaba | 000FV959IN | 6 |
+| BOE | CIG14-0604B | 6 |
+| Futaba | 8-MD-06INKM | 8 |
+
+6 digit is the default. for the 8 digit one do `VFD(digits=8)`
+
 ## wiring
 
 | vfd | default pin |
@@ -64,6 +74,7 @@ vfd.show()
 - custom chars are stored in ram, theyre gone when it loses power
 - if you change a custom char slot, anything showing that slot updates right away, no need to call `char()` again
 - `show()` uses custom slots 0-5 so it overwrites whatever you put there with `defineChar()`
+- on the 8 digit one `show()` uses all 8 slots, so you cant use `defineChar()` and the framebuffer at the same time
 
 ## license
 
