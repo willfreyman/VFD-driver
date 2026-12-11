@@ -1,13 +1,15 @@
 from machine import Pin
 from time import sleep_us, sleep_ms
+import _thread
 
 #display control commands
 CMD_DISPLAY_LENGTH = 0xE0
 CMD_BRIGHTNESS     = 0xE4
-CMD_DISPLAY_ON     = 0xE8
-CMD_DISPLAY_OFF    = 0xEA
+CMD_DISPLAY_ON     = 0xE8 # allows pixels to turn on 
+CMD_DISPLAY_OFF    = 0xEA # forces all pixels to turn off, without losing RAM
 CMD_NORMAL_MODE    = 0xEC
-CMD_STANDBY        = 0xED
+CMD_STANDBY        = 0xED # Sleep mode whlile retaining RAM contents
+CMD_ALL_ON         = 0xE9 # all pixels on for testing
 
 #memory commands
 CMD_DCRAM_WRITE    = 0x20 # stores what char goes in each spot
@@ -40,11 +42,13 @@ class VFD:
         self.clk = Pin(clk, Pin.OUT, value=1)
         self.digits = digits
         self.framebuffer = [[0] * (digits * CHAR_WIDTH) for _ in range(CHAR_HEIGHT)]
+        self._scrolling = False
+        self._threadRunning = False
         
         
         sleep_ms(STARTUP_DELAY_MS)
         
-        self.sendCommand(CMD_DISPLAY_LENGTH, self.digits-1) #wants the number of digits -1
+        self.command(CMD_DISPLAY_LENGTH, self.digits-1) #wants the number of digits -1
         self.brightness(128) # enable to half brightness
         self.displayOn()
         self.clear()
@@ -69,24 +73,22 @@ class VFD:
         else:
             raise ValueError("Byte must be between 0 and 255")
             
-    def sendCommand(self, command, argument=None):
+    def command(self, command, argument=None):
         self.cs.value(0)
         sleep_us(CS_DELAY_US)
-        try:
-            self.sendByte(command)
-
-            # allow for non argument commands, single byte and multi byte commands.
-            # all in one cs pulse
-            if argument is not None:
-                if isinstance(argument, int):
-                    self.sendByte(argument)
-                else:
-                    for byte in argument:
-                        self.sendByte(byte)
-        finally:
-            # always release cs, even if a bad byte throws, otherwise the display gets stuck
-            sleep_us(CS_DELAY_US)
-            self.cs.value(1)
+        self.sendByte(command)
+        
+        # allow for non argument commands, single byte and multi byte commands.
+        # all in one cs pulse
+        if argument is not None: 
+            if isinstance(argument, int):
+                self.sendByte(argument)
+            else:
+                for byte in argument:
+                    self.sendByte(byte)
+                    
+        sleep_us(CS_DELAY_US)
+        self.cs.value(1)
             
             
     def text(self, text):
@@ -97,6 +99,8 @@ class VFD:
         start = CMD_DCRAM_WRITE + self.digits - 1
         count = 0
         
+        
+        
         #make the text digits number of chars
         while len(text) < self.digits:
             text += " "
@@ -104,29 +108,69 @@ class VFD:
         text = text[:self.digits]
         
         for i in range(start, CMD_DCRAM_WRITE -1, -1): 
-            self.sendCommand(i, ord(text[count]))
+            self.command(i, ord(text[count]))
             count += 1
         
     def scroll(self, text, speed=500): # speed in ms, how fast letters scroll.
         if len(text) <= self.digits:
             self.text(text)
         else:
+            text = " " * self.digits + text # make it arrive from off view
             for i in range(len(text)-self.digits+1):
                 self.text(text[i:])
                 sleep_ms(speed)
+                
+    def scrollInf(self, text, speed=500):
+        text = " " * self.digits + text + " " * self.digits
+
+        try:
+            while self._scrolling:
+                for i in range(len(text) - self.digits):
+                    if not self._scrolling:
+                        return
+
+                    self.text(text[i:i + self.digits])
+                    sleep_ms(speed)
+
+        finally:
+            self._scrolling = False
+            self._threadRunning = False
             
+    def startScroll(self, text, speed=500):
+        if self._threadRunning:
+            self.stopScroll()
+
+        self._scrolling = True
+        self._threadRunning = True
+
+        try:
+            _thread.start_new_thread(self.scrollInf, (text, speed))
+        except Exception:
+            self._scrolling = False
+            self._threadRunning = False
+            raise
+    def stopScroll(self):
+        self._scrolling = False
+
+        while self._threadRunning:
+            sleep_ms(10)
+        
+    
     def brightness(self, value):
         value = max(MIN_BRIGHTNESS, min(MAX_BRIGHTNESS, value))
-        self.sendCommand(CMD_BRIGHTNESS, value)   
+        self.command(CMD_BRIGHTNESS, value)   
     
     def displayOn(self): #enable display
-        self.sendCommand(CMD_DISPLAY_ON)
+        self.command(CMD_DISPLAY_ON)
         
     def displayOff(self): #disable display
-        self.sendCommand(CMD_DISPLAY_OFF)
+        self.command(CMD_DISPLAY_OFF)
     
     def clear(self):
         self.text(" " * self.digits)
+
+    def standby(self):
+        self.command(CMD_STANDBY)
     
     def char(self, position, char):
         if not 0 <= position < self.digits:
@@ -137,13 +181,17 @@ class VFD:
 
         if isinstance(char, int) and 0 <= char <= 255:
             address = CMD_DCRAM_WRITE + self.digits - 1 - position
-            self.sendCommand(address, char)
+            self.command(address, char)
         else:
             raise ValueError("Invalid character")
+        
+    def allOn(self):
+        self.command(CMD_ALL_ON)
+
             
     def defineChar(self, index, bitmap):  #save custom char to internal RAM-- different from ROM, char will be lost on boot.
         if 0 <= index < CUSTOM_CHAR_COUNT and len(bitmap) == CHAR_WIDTH:
-            self.sendCommand(CMD_CGRAM_WRITE + index, bitmap)#saves to one of slots
+            self.command(CMD_CGRAM_WRITE + index, bitmap)#saves to one of slots
             #important, I didnt realize this, the board will always attempt to display the char in memory,
             #that means if you defineChar at slot 0, with whatever data, then char that data,
             #if you later change what is stored at slot 0, calling char again is not needed, the display auto pulls from RAM
@@ -171,4 +219,5 @@ class VFD:
             self.char(i,i)
         
         
+
 
